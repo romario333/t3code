@@ -224,7 +224,7 @@ describe("DesktopServerExposure", () => {
           mode: "network-accessible",
           endpointUrl: "http://192.168.1.20:4173",
           advertisedHost: "192.168.1.20",
-          tailscaleServeEnabled: false,
+          tailscaleServeEnabled: true,
           tailscaleServePort: 443,
         });
 
@@ -342,6 +342,8 @@ describe("DesktopServerExposure", () => {
 
         yield* settings.load;
         yield* serverExposure.configureFromSettings({ port: 4173 });
+        // The fork defaults Serve on, so turn it off before checking a no-op disable.
+        yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
 
         const alreadyOff = yield* serverExposure.setTailscaleServeEnabled({
           enabled: false,
