@@ -1262,7 +1262,7 @@ function TerminalSessionViewport({
             fallbackToBrowser();
             return;
           }
-          void openLinkInPreview(text, event.metaKey || event.ctrlKey, fallbackToBrowser).catch(
+          void openLinkInPreview(text, event.altKey, fallbackToBrowser).catch(
             (error: unknown) => {
               toastManager.add(
                 stackedThreadToast({

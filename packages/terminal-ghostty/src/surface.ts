@@ -373,6 +373,14 @@ export function isTerminalCopyShortcut(
     : event.ctrlKey && !event.metaKey;
 }
 
+/** Links open only with Cmd (macOS) or Ctrl held, so plain clicks always select. */
+export function isTerminalLinkModifier(
+  event: Pick<MouseEvent, "ctrlKey" | "metaKey">,
+  platform = navigator.platform,
+): boolean {
+  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey;
+}
+
 /** Primes native and Electron menu copy from the focused textarea; canvas has no DOM selection. */
 export function primeTerminalCopyInput(
   input: Pick<HTMLTextAreaElement, "value" | "select">,
@@ -696,6 +704,7 @@ export class GhosttyTerminalSurface {
   } | null = null;
   private hoveredLink: TerminalLinkWithRange | null = null;
   private explicitHoverRange: TerminalLinkWithRange | null = null;
+  private linkModifierHeld = false;
   private hoverPointer: { x: number; y: number } | null = null;
   private linkHoverCandidate: TerminalLinkWithRange | null = null;
   private linkHoverTimer: number | null = null;
@@ -1689,8 +1698,11 @@ export class GhosttyTerminalSurface {
     }
     if (!isTerminalPrimaryPress(event)) return;
     const clickCount = this.recordSelectionClick(event);
-    const link = this.linkAt(event.clientX, event.clientY, true);
-    if (link && !event.shiftKey && clickCount === 1) {
+    const link =
+      isTerminalLinkModifier(event) && !event.shiftKey
+        ? this.linkAt(event.clientX, event.clientY, true)
+        : null;
+    if (link && clickCount === 1) {
       event.preventDefault();
       event.stopPropagation();
       this.linkActivationPointerId = event.pointerId;
@@ -1904,6 +1916,26 @@ export class GhosttyTerminalSurface {
 
   private updateHoverCursor(event: PointerEvent): void {
     this.hoverPointer = { x: event.clientX, y: event.clientY };
+    this.linkModifierHeld = isTerminalLinkModifier(event);
+    this.refreshHoveredLink();
+  }
+
+  // Window-level so pressing or releasing the modifier over a still pointer
+  // updates link feedback even when the terminal is not focused.
+  private readonly onLinkModifierKey = (event: KeyboardEvent) => {
+    const held = isTerminalLinkModifier(event);
+    if (held === this.linkModifierHeld) return;
+    this.linkModifierHeld = held;
+    this.refreshHoveredLinkForModifier();
+  };
+
+  private readonly onWindowBlur = () => {
+    this.linkModifierHeld = false;
+    this.refreshHoveredLinkForModifier();
+  };
+
+  private refreshHoveredLinkForModifier(): void {
+    if (this.hoverPointer === null || this.mouseReportingPointerId !== null) return;
     this.refreshHoveredLink();
   }
 
@@ -1923,7 +1955,7 @@ export class GhosttyTerminalSurface {
     const pointer = this.hoverPointer;
     const link = pointer ? this.findLinkAt(pointer.x, pointer.y, true) : null;
     this.updateLinkHover(link);
-    this.setHoveredLink(link && this.activatableLink(link));
+    this.setHoveredLink(link && this.linkModifierHeld ? this.activatableLink(link) : null);
   }
 
   private updateLinkHover(link: TerminalLinkWithRange | null): void {
@@ -2231,6 +2263,9 @@ export class GhosttyTerminalSurface {
     this.scrollbar.addEventListener("keydown", this.onScrollbarKeyDown);
     this.view.addEventListener("pointerup", this.onWindowPointerRelease);
     this.view.addEventListener("pointercancel", this.onWindowPointerRelease);
+    this.view.addEventListener("keydown", this.onLinkModifierKey, true);
+    this.view.addEventListener("keyup", this.onLinkModifierKey, true);
+    this.view.addEventListener("blur", this.onWindowBlur);
   }
 
   private removeEvents(): void {
@@ -2264,6 +2299,9 @@ export class GhosttyTerminalSurface {
     this.endScrollbarPress();
     this.view.removeEventListener("pointerup", this.onWindowPointerRelease);
     this.view.removeEventListener("pointercancel", this.onWindowPointerRelease);
+    this.view.removeEventListener("keydown", this.onLinkModifierKey, true);
+    this.view.removeEventListener("keyup", this.onLinkModifierKey, true);
+    this.view.removeEventListener("blur", this.onWindowBlur);
   }
 
   private scrollViewport(deltaRows: number): void {

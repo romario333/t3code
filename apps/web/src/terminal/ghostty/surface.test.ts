@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/terminal";
 import { synchronizeTerminalSession } from "../../components/ThreadTerminalDrawer";
 import { webGhosttyHost } from "./host";
+import { isMacPlatform } from "../../lib/utils";
 
 import {
   GhosttyTerminalCore,
@@ -16,12 +17,18 @@ import {
   advanceTerminalSelectionClickSequence,
   applyTerminalCopyEvent,
   isTerminalCopyShortcut,
+  isTerminalLinkModifier,
   resolveTerminalMouseData,
   terminalLinkAtPositionWithRange,
   terminalWheelDeltaRows,
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
 } from "@t3tools/terminal-ghostty/surface";
+
+// Cmd on macOS, Ctrl elsewhere. Read per call because some tests stub the platform,
+// and Ctrl+click on macOS is a context click.
+const linkModifier = () =>
+  isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
 
 vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
   default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
@@ -902,6 +909,39 @@ describe("GhosttyTerminalSurface visibility", () => {
     ]);
   });
 
+  it("keeps a link click active through slight pointer movement", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({ onLinkActivate });
+    surface.write("https://example.com");
+    harness.flushFrame();
+
+    harness.pointer("pointerdown", 5, 1, linkModifier());
+    harness.pointer("pointermove", 6, 1, linkModifier());
+    harness.pointer("pointerup", 6, 0, linkModifier());
+
+    expect(onLinkActivate).toHaveBeenCalledOnce();
+  });
+
+  it("selects instead of activating on plain clicks over a link", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({ onLinkActivate });
+    surface.write("https://example.com tail");
+    harness.flushFrame();
+
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.getSelection()).not.toBe("");
+
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.getSelection()).toBe("https://example.com tail");
+    expect(onLinkActivate).not.toHaveBeenCalled();
+  });
+
   it.each([
     { scenario: "missing", exists: false },
     { scenario: "file", exists: true },
@@ -927,16 +967,16 @@ describe("GhosttyTerminalSurface visibility", () => {
       harness.flushFrame();
       surface.selectAll();
       expect(surface.getSelection()).toBe("src/main.ts");
-      harness.pointer("pointerdown", 5, 1);
+      harness.pointer("pointerdown", 5, 1, linkModifier());
       expect(validateLink).toHaveBeenCalledWith("src/main.ts");
-      if (scenario === "dragged") harness.pointer("pointermove", 45, 1);
-      harness.pointer("pointerup", 5, 0);
+      if (scenario === "dragged") harness.pointer("pointermove", 45, 1, linkModifier());
+      harness.pointer("pointerup", 5, 0, linkModifier());
       expect(onLinkActivate).not.toHaveBeenCalled();
       if (scenario === "replaced") {
         surface.write("\r\x1b[2Ksrc/other.ts");
         harness.flushFrame();
       }
-      if (scenario === "superseded") harness.pointer("pointerdown", 5, 1);
+      if (scenario === "superseded") harness.pointer("pointerdown", 5, 1, linkModifier());
       if (scenario === "hidden") {
         surface.setVisible(false);
         surface.setVisible(true);
@@ -1048,6 +1088,19 @@ describe("terminalLinkAtPositionWithRange", () => {
         end: { x: 12, y: 1 },
       },
     });
+  });
+});
+
+describe("isTerminalLinkModifier", () => {
+  it("opens links with Cmd on macOS so Ctrl-click stays a context click", () => {
+    expect(isTerminalLinkModifier({ ctrlKey: false, metaKey: true }, "MacIntel")).toBe(true);
+    expect(isTerminalLinkModifier({ ctrlKey: true, metaKey: false }, "MacIntel")).toBe(false);
+  });
+
+  it("opens links with Ctrl elsewhere and never on a plain click", () => {
+    expect(isTerminalLinkModifier({ ctrlKey: true, metaKey: false }, "Linux x86_64")).toBe(true);
+    expect(isTerminalLinkModifier({ ctrlKey: false, metaKey: false }, "Linux x86_64")).toBe(false);
+    expect(isTerminalLinkModifier({ ctrlKey: false, metaKey: false }, "MacIntel")).toBe(false);
   });
 });
 
