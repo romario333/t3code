@@ -123,6 +123,7 @@ import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScope,
+  resolveSidebarScopedProjectGroups,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
@@ -1079,6 +1080,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectGroupsRef = useRef(projectGroups);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const hiddenProjectKeys = useUiStateStore((store) => store.sidebarHiddenProjectKeys);
+  const setPersistedProjectHidden = useUiStateStore((store) => store.setSidebarProjectHidden);
+  const showAllProjects = useUiStateStore((store) => store.showAllSidebarProjects);
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
@@ -1155,20 +1159,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
   });
+  const setProjectHidden = useStableCallback((key: string, hidden: boolean) => {
+    if (hidden) clearSelection();
+    setPersistedProjectHidden(key, hidden);
+  });
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
-  const {
-    projectScopeKeys: chosenProjectScopeKeys,
-    projectGroups: chosenProjectGroups,
-    scopedProjectKeys: chosenScopeProjectKeys,
-  } = resolveSidebarProjectScope({
+  const { projectScopeKeys: chosenProjectScopeKeys, projectGroups: chosenProjectGroups } =
+    resolveSidebarProjectScope({
+      groups: projectGroups,
+      keys: persistedProjectScopeKeys,
+      settings: projectGroupingSettings,
+      canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
+    });
+  const chosenScopeProjectGroups = resolveSidebarScopedProjectGroups({
     groups: projectGroups,
-    keys: persistedProjectScopeKeys,
-    settings: projectGroupingSettings,
-    canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
+    scopedGroups: chosenProjectGroups,
+    hiddenProjectKeys,
   });
+  const chosenScopeProjectKeys =
+    chosenScopeProjectGroups === null
+      ? null
+      : new Set(
+          chosenScopeProjectGroups.flatMap((group) =>
+            group.memberProjectRefs.map(
+              (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
+            ),
+          ),
+        );
+  const hiddenProjectGroups = projectGroups.filter((group) =>
+    hiddenProjectKeys.includes(group.projectKey),
+  );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const threads = useQuietThreadShells(isSearchingThreads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
@@ -1224,6 +1247,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : [...projectScopeKeys, key],
     ),
   );
+  const revealedThread = revealWidensScope
+    ? threads.find((candidate) => threadShellKey(candidate) === routeRowThreadKey)
+    : undefined;
+  const revealedHiddenProjectKey =
+    revealedThread === undefined
+      ? null
+      : (hiddenProjectGroups.find((group) =>
+          group.memberProjectRefs.some(
+            (projectRef) =>
+              projectRef.environmentId === revealedThread.environmentId &&
+              projectRef.projectId === revealedThread.projectId,
+          ),
+        )?.projectKey ?? null);
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
@@ -1233,7 +1269,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!revealWidensScope) return;
     clearSelection();
     setPersistedProjectScopeKeys([]);
-  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+    if (revealedHiddenProjectKey !== null) {
+      setPersistedProjectHidden(revealedHiddenProjectKey, false);
+    }
+  }, [
+    clearSelection,
+    revealWidensScope,
+    revealedHiddenProjectKey,
+    setPersistedProjectHidden,
+    setPersistedProjectScopeKeys,
+  ]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
@@ -1245,7 +1290,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
+  const visibleProjectGroups = revealWidensScope ? null : chosenScopeProjectGroups;
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
@@ -1257,9 +1302,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : undefined;
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectGroups.length === 0
+    ...(visibleProjectGroups === null
       ? {}
-      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
+      : {
+          projectIdsByEnvironment: groupProjectIdsByEnvironment(
+            visibleProjectGroups.flatMap((group) => group.memberProjectRefs),
+          ),
+        }),
     ...(searchEnvironmentLabels === undefined
       ? {}
       : { environmentLabels: searchEnvironmentLabels }),
@@ -1393,7 +1442,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+          [...scopeGroups, ...projectGroups.filter((project) => project.archived)].filter(
+            (project) =>
+              visibleProjectGroups === null || !hiddenProjectKeys.includes(project.projectKey),
+          )
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
@@ -3155,6 +3207,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
+        const threadProjectGroup =
+          projectGroupsRef.current.find((project) =>
+            project.memberProjectRefs.some(
+              (projectRef) =>
+                projectRef.environmentId === thread.environmentId &&
+                projectRef.projectId === thread.projectId,
+            ),
+          ) ?? null;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildSidebarThreadMenuItems({
@@ -3182,6 +3242,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              // A project picked in the filter wins over hiding it, so hiding it would do nothing.
+              hideProjectLabel:
+                threadProjectGroup &&
+                !threadProjectGroup.archived &&
+                !projectScopeKeys.includes(threadProjectGroup.projectKey)
+                  ? threadProjectGroup.displayName
+                  : null,
               canRename: !fromSearch,
               // With Labs off, an open window still offers its way back.
               canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -3227,6 +3294,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
+            return;
+          case "hide-project":
+            if (threadProjectGroup) setProjectHidden(threadProjectGroup.projectKey, true);
             return;
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);
@@ -3516,6 +3586,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   scopeGroups={scopeGroups}
                   scopedProjectGroups={scopedProjectGroups}
                   projectScopeKeys={projectScopeKeys}
+                  hiddenProjectKeys={hiddenProjectKeys}
+                  hiddenProjectCount={hiddenProjectGroups.length}
                   showProjectEnvironments={showProjectEnvironments}
                   primaryEnvironmentId={primaryEnvironmentId}
                   environmentMachineById={environmentMachineById}
@@ -3524,6 +3596,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onToggleProjectScopeKey={toggleProjectScopeKey}
                   onOpenProjectSettings={openProjectSettings}
                   onOpenAddProject={openAddProjectCommandPalette}
+                  onSetProjectHidden={setProjectHidden}
+                  onShowAllProjects={showAllProjects}
                 />
               }
               onNewThread={handleNewThreadClick}

@@ -6,7 +6,14 @@ import type {
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
+import {
+  CheckIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  SettingsIcon,
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -17,6 +24,7 @@ import {
 } from "react";
 
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
+import { cn } from "~/lib/utils";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
@@ -68,6 +76,8 @@ export interface SidebarProjectScopeMenuProps {
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
   readonly scopedProjectGroups: readonly SidebarProjectSnapshot[];
   readonly projectScopeKeys: readonly string[];
+  readonly hiddenProjectKeys: readonly string[];
+  readonly hiddenProjectCount: number;
   readonly showProjectEnvironments: boolean;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
@@ -76,6 +86,8 @@ export interface SidebarProjectScopeMenuProps {
   readonly onToggleProjectScopeKey: (key: string) => void;
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
+  readonly onSetProjectHidden: (key: string, hidden: boolean) => void;
+  readonly onShowAllProjects: () => void;
 }
 
 /**
@@ -86,6 +98,8 @@ export function SidebarProjectScopeMenu({
   scopeGroups,
   scopedProjectGroups,
   projectScopeKeys,
+  hiddenProjectKeys,
+  hiddenProjectCount,
   showProjectEnvironments,
   primaryEnvironmentId,
   environmentMachineById,
@@ -94,6 +108,8 @@ export function SidebarProjectScopeMenu({
   onToggleProjectScopeKey,
   onOpenProjectSettings,
   onOpenAddProject,
+  onSetProjectHidden,
+  onShowAllProjects,
 }: SidebarProjectScopeMenuProps) {
   const gt = useGT();
   const [menuState, dispatchMenu] = useReducer(reduceSidebarProjectScopeMenuState, {
@@ -187,6 +203,7 @@ export function SidebarProjectScopeMenu({
 
   const listExtraData = {
     projectScopeKeys,
+    hiddenProjectKeys,
     showProjectEnvironments,
     primaryEnvironmentId,
     environmentMachineById,
@@ -246,7 +263,9 @@ export function SidebarProjectScopeMenu({
                 ? gt`Projects: ${{
                     projects: scopedProjectGroups.map((project) => project.displayName).join(", "),
                   }}`
-                : gt`Projects`
+                : hiddenProjectCount > 0
+                  ? `Projects: ${hiddenProjectCount} hidden`
+                  : gt`Projects`
             }
           />
         }
@@ -278,6 +297,13 @@ export function SidebarProjectScopeMenu({
               )}
               className="size-4"
             />
+          </span>
+        ) : hiddenProjectCount > 0 ? (
+          <span className="relative flex shrink-0">
+            <FolderIcon className="size-4" />
+            <span className="-top-1.5 -right-2 absolute min-w-3.5 rounded-full bg-primary px-0.5 text-center font-medium text-3xs text-primary-foreground leading-3.5">
+              {hiddenProjectCount}
+            </span>
           </span>
         ) : (
           <FolderIcon className="size-4" />
@@ -364,6 +390,7 @@ export function SidebarProjectScopeMenu({
             const isSelected = project
               ? projectScopeKeySet.has(key)
               : projectScopeKeys.length === 0;
+            const isHidden = project !== null && hiddenProjectKeys.includes(key);
             return (
               <ComboboxItem
                 key={key}
@@ -384,7 +411,7 @@ export function SidebarProjectScopeMenu({
                     <ProjectFavicon
                       project={project}
                       fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                      className="size-4 shrink-0"
+                      className={cn("size-4 shrink-0", isHidden && "opacity-40")}
                       defer
                     />
                   ) : (
@@ -392,17 +419,54 @@ export function SidebarProjectScopeMenu({
                   )}
                 </ProjectScopeRowIcon>
                 <span
-                  className="min-w-0 truncate text-sm"
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-sm",
+                    isHidden && "text-muted-foreground line-through",
+                  )}
                   dir={project ? textDirection(label) : undefined}
                 >
                   {label}
                 </span>
+                {project === null && hiddenProjectCount > 0 ? (
+                  <span className="shrink-0 text-muted-foreground text-xs">
+                    {hiddenProjectCount} hidden
+                  </span>
+                ) : null}
                 {project && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={project}
                     primaryEnvironmentId={primaryEnvironmentId}
                     machineByEnvironmentId={environmentMachineById}
                   />
+                ) : null}
+                {project ? (
+                  <span
+                    className={cn(
+                      "flex shrink-0",
+                      !isHidden &&
+                        "pointer-fine:invisible pointer-fine:in-data-highlighted:visible",
+                    )}
+                  >
+                    <Button
+                      size="icon-xs"
+                      variant={isHidden ? "secondary" : "ghost-muted"}
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      title={
+                        isHidden
+                          ? `Show threads from ${project.displayName}`
+                          : `Hide threads from ${project.displayName}`
+                      }
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onSetProjectHidden(project.projectKey, !isHidden);
+                      }}
+                    >
+                      {isHidden ? <EyeOffIcon /> : <EyeIcon />}
+                    </Button>
+                  </span>
                 ) : null}
                 {project ? (
                   <ProjectRowActions
@@ -440,6 +504,16 @@ export function SidebarProjectScopeMenu({
             );
           }}
         />
+        {hiddenProjectCount > 0 ? (
+          <div className="flex items-center justify-between gap-2 border-t px-3 py-1.5 text-muted-foreground text-xs">
+            <span>
+              Hiding {hiddenProjectCount} {hiddenProjectCount === 1 ? "project" : "projects"}
+            </span>
+            <Button size="micro" variant="ghost" onClick={onShowAllProjects}>
+              Show all
+            </Button>
+          </div>
+        ) : null}
       </ComboboxPopup>
     </Combobox>
   );
