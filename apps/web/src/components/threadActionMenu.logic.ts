@@ -10,6 +10,7 @@ export type ThreadActionMenuId =
   | "find"
   | "popout"
   | "new-thread-on-branch"
+  | "hide-project"
   | "turn-into-project"
   | "project-settings"
   | "pin"
@@ -142,6 +143,8 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** The project name the sidebar can hide, or null when it can't. */
+  readonly hideProjectLabel?: string | null;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
 }
@@ -170,6 +173,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "hand-off",
     "popout",
     "new-thread-on-branch",
+    "hide-project",
     "project-settings",
     "mark-unread",
     "share-guest",
@@ -447,6 +451,9 @@ export function buildSidebarThreadMenuItems(
             disabled: state.isRunning,
           },
         ]
+      : []),
+    ...(state.hideProjectLabel
+      ? [{ id: "hide-project" as const, label: `Hide threads from ${state.hideProjectLabel}` }]
       : []),
   ];
   const handOff: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
