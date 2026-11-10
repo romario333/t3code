@@ -56,6 +56,7 @@ import {
   PinOffIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
+  StickyNoteIcon,
   TerminalIcon,
   Undo2Icon,
   UnplugIcon,
@@ -79,6 +80,7 @@ import type { MessageResolver } from "../../i18n/messages";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
+import { noteSummaryLine, useThreadNotesStore } from "../../threadNotesStore";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -320,6 +322,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  noteSummary,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -338,6 +341,7 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  noteSummary: string | null;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -446,6 +450,12 @@ function SidebarThreadTooltip({
             <div className="min-w-0 truncate text-foreground/75">
               {terminalProcessLabel(terminalProcessCount, m)}
             </div>
+          </div>
+        ) : null}
+        {noteSummary ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <StickyNoteIcon aria-hidden className="size-3 shrink-0 text-warning" />
+            <div className="min-w-0 truncate text-foreground/75">{noteSummary}</div>
           </div>
         ) : null}
         {thread.runtime?.lastError ? (
@@ -855,6 +865,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   });
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const terminalProcessCount = runningTerminalIds.length;
+  // Reduced to the first line, so typing further down the note re-renders no row.
+  const noteSummary = useThreadNotesStore((state) =>
+    noteSummaryLine(state.notesByThreadKey[threadKey]),
+  );
   const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1024,6 +1038,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      noteSummary={noteSummary}
     />
   );
 
@@ -1377,6 +1392,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <SquarePenIcon aria-hidden className={draftPenClassName} />
     </SharedTooltipTrigger>
   ) : null;
+  const noteIndicator =
+    noteSummary !== null ? (
+      <button
+        type="button"
+        aria-label="Open thread note"
+        data-testid={`sidebar-note-indicator-${thread.id}`}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          useRightPanelStore.getState().open(threadRef, "notes");
+          if (!props.isRouteThread) onThreadActivate(threadRef);
+        }}
+        // Double-click on the row starts a rename; the icon must not.
+        onDoubleClick={(event) => event.stopPropagation()}
+        className="inline-flex shrink-0 cursor-pointer items-center rounded-sm text-warning outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <StickyNoteIcon aria-hidden className="size-3.5" />
+      </button>
+    ) : null;
   const showPin =
     props.isPinned && (!sortable?.isDragging || (props.dragOverPinned && props.dropVerb === null));
   const pinIndicator = showPin ? (
@@ -1630,6 +1664,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           <>
             {title}
+            {noteIndicator}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -1806,6 +1841,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {title}
             {multiline ? titleLineItems : null}
             {pinIndicator}
+            {noteIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
@@ -2208,6 +2244,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const messages = useMessages();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const noteSummary = useThreadNotesStore((state) =>
+    noteSummaryLine(
+      state.notesByThreadKey[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+    ),
+  );
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,
@@ -2302,6 +2343,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             branchMismatch={branchMismatch}
             terminalStatus={terminalStatus}
             terminalProcessCount={runningTerminalIds.length}
+            noteSummary={noteSummary}
           />
         }
         render={
