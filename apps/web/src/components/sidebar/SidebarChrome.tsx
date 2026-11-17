@@ -37,6 +37,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { SidebarKeepAwakeToggle } from "./SidebarKeepAwakeToggle";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -346,6 +347,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarUpstreamReleasePill />
       </div>
       <div className={cn(isElectron && "drag-region")}>
+        <SidebarKeepAwakeToggle />
         <SidebarUtilityMenu />
       </div>
     </SidebarFooter>
