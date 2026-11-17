@@ -37,8 +37,10 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import {
   ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   Columns2Icon,
+  FileIcon,
   FlaskConicalOffIcon,
   FolderTreeIcon,
   InfoIcon,
@@ -110,6 +112,7 @@ import {
   resolveDiffReviewAnchor,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -124,7 +127,11 @@ import { FileExplorerPane } from "../files/FileExplorerPane";
 import { useCodeViewFileReveal } from "../diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "../diffs/useCodeViewScrollRestore";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
-import { diffFileTreeEntries } from "../diffs/diffFileTree.logic";
+import {
+  diffFileTreeEntries,
+  orderDiffFilesLikeTree,
+  pickListedDiffFile,
+} from "../diffs/diffFileTree.logic";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -214,6 +221,7 @@ type ReviewAnnotation = DiffLineAnnotation<ReviewAnnotationGroup>;
 const COMMIT_PAGE_SIZE = 10;
 
 const PULL_REQUEST_FILE_TREE_STORAGE_KEY = "t3code.pullRequestFileTreeOpen";
+const PULL_REQUEST_SINGLE_FILE_STORAGE_KEY = "t3code.pullRequestDiffSingleFile";
 
 interface DiffSlice {
   readonly source: PullRequestDiffResult;
@@ -550,6 +558,17 @@ function PullRequestCodeTab({
     false,
     Schema.Boolean,
   );
+  const [singleFileMode, setSingleFileMode] = useLocalStorage(
+    PULL_REQUEST_SINGLE_FILE_STORAGE_KEY,
+    false,
+    Schema.Boolean,
+  );
+  // The index lets a picked file that leaves the list fall back to its neighbour.
+  const [pickedFile, setPickedFile] = useState<{
+    scopeKey: string;
+    path: string;
+    index: number;
+  } | null>(null);
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
@@ -867,6 +886,16 @@ function PullRequestCodeTab({
       })
     : loadedFiles;
   const hiddenTestFileCount = loadedFiles.length - files.length;
+  // Tree order, so stepping through files walks the tree top to bottom.
+  const listedFilePaths = [...new Set(orderDiffFilesLikeTree(files).map(resolveFileDiffPath))];
+  const scopePickedFile = pickedFile?.scopeKey === scopeKey ? pickedFile : null;
+  const preferredFilePath = pickListedDiffFile(
+    listedFilePaths,
+    [scopePickedFile?.path],
+    scopePickedFile?.index ?? 0,
+  );
+  const activeFilePath = singleFileMode ? preferredFilePath : null;
+  const activeFileIndex = activeFilePath === null ? -1 : listedFilePaths.indexOf(activeFilePath);
   const nextCursor = loadedSlices.at(-1)?.nextCursor ?? null;
   const draftFile =
     draft === null
@@ -1064,12 +1093,10 @@ function PullRequestCodeTab({
   const items: ReviewDiffItem[] = annotatedFiles.map(
     ({ fileKey, foldKey, path, fileDiff, annotations, annotationsVersion }) => {
       const group = foldGroup(path);
-      const collapsed = isFileDiffCollapsed(
-        foldKey,
-        group.override,
-        group.choices,
-        foldsAsViewed(path),
-      );
+      // A lone file has nothing to fold, and a Viewed mark must not hide it.
+      const collapsed =
+        !singleFileMode &&
+        isFileDiffCollapsed(foldKey, group.override, group.choices, foldsAsViewed(path));
       const viewed = isFileViewed(path);
       const stale = isFileViewedStale(path);
       let { additions, deletions } = sourceFileStats.get(fileKey) ?? getDiffLineStat([fileDiff]);
@@ -1165,6 +1192,13 @@ function PullRequestCodeTab({
   const revealFile = (path: string, range?: SelectedLineRange) => {
     const item = items.find((candidate) => resolveFileDiffPath(candidate.fileDiff) === path);
     if (item === undefined) return;
+    const index = listedFilePaths.indexOf(path);
+    setPickedFile({ scopeKey, path, index });
+    // One file rarely brings the end-of-list loader into view,
+    // so reaching the last loaded file pages on.
+    if (singleFileMode && canLoadNextSlice && index === listedFilePaths.length - 1) {
+      loadNextSlice();
+    }
     codeViewScroll.discard();
     // Record the unfold even when already open, so a Viewed mark that loads later cannot fold it.
     setFoldChoices(path, (current) =>
@@ -1173,6 +1207,20 @@ function PullRequestCodeTab({
     if (range) setSelectedLines({ id: item.id, range });
     codeViewReveal.request(item.id, range);
   };
+
+  const stepActiveFile = (step: 1 | -1) => {
+    const path = listedFilePaths[activeFileIndex + step];
+    if (path !== undefined) revealFile(path);
+  };
+  const toggleSingleFileMode = (on: boolean) => {
+    setSingleFileMode(on);
+    // Keep the same file in view when switching between one file and the full list.
+    if (preferredFilePath !== null) revealFile(preferredFilePath);
+  };
+  const shownItems =
+    activeFilePath === null
+      ? items
+      : items.filter((item) => resolveFileDiffPath(item.fileDiff) === activeFilePath);
 
   const toggleAllFiles = () => {
     const shownTestKeys = annotatedFiles.flatMap((file) =>
@@ -1271,13 +1319,14 @@ function PullRequestCodeTab({
       </div>
     );
 
-  const renderHeaderPrefix = (item: CodeViewItem<ReviewAnnotationGroup>) => (
-    <FileCollapseToggle
-      fileKey={item.id}
-      collapsed={item.collapsed === true}
-      onToggle={toggleFile}
-    />
-  );
+  const renderHeaderPrefix = (item: CodeViewItem<ReviewAnnotationGroup>) =>
+    singleFileMode ? null : (
+      <FileCollapseToggle
+        fileKey={item.id}
+        collapsed={item.collapsed === true}
+        onToggle={toggleFile}
+      />
+    );
 
   const renderHeaderMetadata = (item: CodeViewItem<ReviewAnnotationGroup>) => {
     if (!isReviewDiffItem(item)) return null;
@@ -1881,7 +1930,45 @@ function PullRequestCodeTab({
             <TextWrapIcon className="size-3.5" />
           </SharedTooltipTrigger>
         </div>
-        {fileKeys.length > 0 ? (
+        {singleFileMode && activeFileIndex >= 0 ? (
+          <div className="flex items-center">
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Previous file"
+                  disabled={activeFileIndex === 0}
+                  onClick={() => stepActiveFile(-1)}
+                />
+              }
+              label="Previous file ([)"
+            >
+              <ChevronLeftIcon className="size-3.5" />
+            </SharedTooltipTrigger>
+            <span className="min-w-8 text-center text-2xs text-muted-foreground tabular-nums">
+              {activeFileIndex + 1}/{listedFilePaths.length}
+              {nextCursor === null ? "" : "+"}
+            </span>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Next file"
+                  disabled={activeFileIndex === listedFilePaths.length - 1}
+                  onClick={() => stepActiveFile(1)}
+                />
+              }
+              label="Next file (])"
+            >
+              <ChevronRightIcon className="size-3.5" />
+            </SharedTooltipTrigger>
+          </div>
+        ) : null}
+        {fileKeys.length > 0 && !singleFileMode ? (
           <SharedTooltipTrigger
             render={
               <Button
@@ -1915,6 +2002,22 @@ function PullRequestCodeTab({
             label={hideTestFiles ? gt`Show test files` : gt`Hide test files`}
           >
             <FlaskConicalOffIcon className="size-3.5" />
+          </SharedTooltipTrigger>
+        ) : null}
+        {fileKeys.length > 0 ? (
+          <SharedTooltipTrigger
+            render={
+              <Toggle
+                aria-label="Show one file at a time"
+                variant="ghost"
+                size="sm"
+                pressed={singleFileMode}
+                onPressedChange={(pressed) => toggleSingleFileMode(Boolean(pressed))}
+              />
+            }
+            label={singleFileMode ? "Show all files" : "Show one file at a time"}
+          >
+            <FileIcon className="size-3.5" />
           </SharedTooltipTrigger>
         ) : null}
         {fileKeys.length > 0 ? (
@@ -2093,7 +2196,18 @@ function PullRequestCodeTab({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className="flex h-full min-h-0 flex-col"
+      // Capture, because the file tree stops the key events it receives.
+      onKeyDownCapture={(event) => {
+        if (!singleFileMode || (event.key !== "[" && event.key !== "]")) return;
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (isEditableFocused(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        stepActiveFile(event.key === "]" ? 1 : -1);
+      }}
+    >
       {toolbar}
       {orphanFiles.size > 0 ? (
         <div className="shrink-0 border-b border-border/60">
@@ -2173,7 +2287,7 @@ function PullRequestCodeTab({
               if (node.hasAttribute("data-viewed-toggle")) return;
               if (node.hasAttribute("data-diffs-header")) {
                 const fileKey = getDiffHeaderFileKey(node);
-                if (fileKey) toggleFile(fileKey);
+                if (fileKey && !singleFileMode) toggleFile(fileKey);
                 return;
               }
             }
@@ -2189,7 +2303,7 @@ function PullRequestCodeTab({
             }}
             viewerRef={attachCodeView}
             onScroll={codeViewScroll.onScroll}
-            items={items}
+            items={shownItems}
             selectedLines={selectedLines}
             onSelectedLinesChange={setSelectedLines}
             options={diffViewOptions}
@@ -2220,6 +2334,7 @@ function PullRequestCodeTab({
               )} #${{ number: detail.number }} files`}
               entries={fileTreeEntries}
               expansionKey={scopeKey}
+              selectedPath={activeFilePath}
               onSelectFile={revealFile}
               footer={
                 nextCursor === null ? null : (
