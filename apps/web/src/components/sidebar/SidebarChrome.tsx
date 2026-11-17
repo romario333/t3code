@@ -36,6 +36,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { SidebarKeepAwakeToggle } from "./SidebarKeepAwakeToggle";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -328,6 +329,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
         <SidebarUpdateArchitectureWarning />
         <SidebarUpstreamReleasePill />
       </div>
+      <SidebarKeepAwakeToggle />
       <SidebarUtilityMenu />
     </SidebarFooter>
   );
