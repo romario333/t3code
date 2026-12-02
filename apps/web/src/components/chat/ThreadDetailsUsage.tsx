@@ -48,6 +48,7 @@ import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { THREAD_DETAILS_PANEL_CHEVRON_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
+  leftAtDayStart,
   nextPoolReset,
   poolSources,
   resolveThreadDetailsLimits,
@@ -276,12 +277,20 @@ export function ThreadDetailsUsage({
                     const { weeklyMembers } = reading;
                     const props = { anchor: limitsRef, now, showUsed, accountLabel };
                     if (!weeklyMembers) {
-                      return <LimitRow key={key} {...props} reading={reading} />;
+                      return (
+                        <LimitRow
+                          key={key}
+                          {...props}
+                          dayKey={JSON.stringify([providerInstanceId, key])}
+                          reading={reading}
+                        />
+                      );
                     }
                     return weeklyMembers.map((member) => (
                       <LimitRow
                         key={JSON.stringify([key, member.account.key])}
                         {...props}
+                        dayKey={JSON.stringify([providerInstanceId, key, member.account.key])}
                         member={member}
                         reading={limitReading(member.window, now, showUsed)}
                       />
@@ -457,6 +466,7 @@ function limitValueColor(tone: UsageTone) {
 
 function LimitRow({
   anchor,
+  dayKey,
   reading,
   member,
   now,
@@ -464,6 +474,7 @@ function LimitRow({
   showUsed,
 }: {
   readonly anchor: RefObject<HTMLDivElement | null>;
+  readonly dayKey: string;
   readonly reading: ReturnType<typeof limitReading>;
   readonly member?: LimitPoolMember;
   readonly now: number;
@@ -483,6 +494,10 @@ function LimitRow({
     ? [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])]
     : [];
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const dayStart = leftAtDayStart(dayKey, left, now);
+  // The fill at the start of the day; the slice between it and `displayed` is today's use.
+  const dayStartFill = usageLimitDisplayPercent(dayStart, showUsed);
+  const solidFill = Math.min(displayed, dayStartFill);
   const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
   const resetAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
   const reset =
@@ -547,8 +562,24 @@ function LimitRow({
                   ? "bg-warning/15"
                   : "bg-foreground/10",
             )}
-            style={{ width: `${displayed}%` }}
+            style={{ width: `${solidFill}%` }}
           />
+          {dayStartFill !== displayed ? (
+            <span
+              className={cn(
+                "absolute inset-y-0",
+                tone === "error"
+                  ? "bg-error/[0.07]"
+                  : tone === "warning"
+                    ? "bg-warning/[0.07]"
+                    : "bg-foreground/[0.05]",
+              )}
+              style={{
+                insetInlineStart: `${solidFill}%`,
+                width: `${Math.abs(dayStartFill - displayed)}%`,
+              }}
+            />
+          ) : null}
           {tick !== null ? (
             <span
               className="absolute inset-y-0 w-px border-y-5 border-foreground/50"
@@ -581,6 +612,9 @@ function LimitRow({
           {details.map((detail) => (
             <span key={detail}>{detail}</span>
           ))}
+          <span>
+            {gt`Used today: ${{ used: dayStart - left }}% · ${{ dayStart }}% left at start of day`}
+          </span>
           <span>{gt`Open usage`}</span>
         </div>
       </TooltipPopup>

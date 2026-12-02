@@ -125,3 +125,32 @@ export function poolSources(window: Pick<LimitPoolWindow, "members">) {
   const signedIn = window.members.some(({ account }) => account.environments.length > 0);
   return { hubs: [...new Set(hubs)], signedIn };
 }
+
+const DAY_START_KEY = "t3code:limit-day-start";
+
+/**
+ * Room left in a limit at its first reading today, Prague time, as this browser saw it.
+ * More room than that means the limit reset, so the reading starts over.
+ */
+export function leftAtDayStart(id: string, left: number, now: number): number {
+  const day = new Date(now).toLocaleDateString("en-CA", { timeZone: "Europe/Prague" });
+  const key = `${DAY_START_KEY}:${id}`;
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (
+      typeof saved === "object" &&
+      saved !== null &&
+      "day" in saved &&
+      "left" in saved &&
+      saved.day === day &&
+      typeof saved.left === "number" &&
+      saved.left >= left
+    ) {
+      return saved.left;
+    }
+    localStorage.setItem(key, JSON.stringify({ day, left }));
+  } catch {
+    // Storage can be blocked; the bar then shows no daily usage.
+  }
+  return left;
+}
