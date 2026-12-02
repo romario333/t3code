@@ -34,6 +34,7 @@ import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
+  leftAtDayStart,
   nextPoolReset,
   poolSources,
   resolveThreadDetailsLimits,
@@ -86,7 +87,14 @@ export function ThreadDetailsUsage({
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         {resolved?.kind === "pool" ? (
-          resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
+          resolved.windows.map((window) => (
+            <PoolRow
+              key={window.id}
+              dayKey={`${providerInstanceId}:pool:${window.id}`}
+              window={window}
+              now={now}
+            />
+          ))
         ) : resolved?.limits.needsUsageAccess && providerInstanceId !== null ? (
           <UsageAccessRow
             environmentId={environmentId}
@@ -96,11 +104,11 @@ export function ThreadDetailsUsage({
         ) : (
           resolved &&
           (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-            <InstanceRows limits={resolved.limits} now={now} />
+            <InstanceRows dayKey={String(providerInstanceId)} limits={resolved.limits} now={now} />
           )
         )}
         {quotas.map(({ key, accountLabel, window }) => (
-          <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
+          <LimitRow key={key} dayKey={key} window={window} now={now} accountLabel={accountLabel} />
         ))}
       </div>
     </ThreadDetailsSection>
@@ -108,9 +116,11 @@ export function ThreadDetailsUsage({
 }
 
 function InstanceRows({
+  dayKey,
   limits,
   now,
 }: {
+  readonly dayKey: string;
   readonly limits: ServerProviderUsageLimits;
   readonly now: number;
 }) {
@@ -130,7 +140,9 @@ function InstanceRows({
       />
     );
   }
-  return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
+  return limits.windows.map((window) => (
+    <LimitRow key={window.id} dayKey={`${dayKey}:${window.id}`} window={window} now={now} />
+  ));
 }
 
 /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
@@ -256,10 +268,12 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
 }
 
 function LimitRow({
+  dayKey,
   window,
   now,
   accountLabel,
 }: {
+  readonly dayKey: string;
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
   readonly accountLabel?: string;
@@ -282,10 +296,12 @@ function LimitRow({
       ? gt`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m) }}`
       : null,
   ].filter((detail) => detail !== null);
+  const dayStart = leftAtDayStart(dayKey, left, now);
   return (
     <UsageRow
       label={window.label}
       fill={displayed}
+      dayStart={usageLimitDisplayPercent(dayStart, showUsed)}
       tone={limitTone(left)}
       tick={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
       value={`${displayed}%`}
@@ -304,19 +320,29 @@ function LimitRow({
               {detail}
             </span>
           ))}
+          <UsedTodayLine left={left} dayStart={dayStart} />
         </>
       }
     />
   );
 }
 
-function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly now: number }) {
+function PoolRow({
+  dayKey,
+  window,
+  now,
+}: {
+  readonly dayKey: string;
+  readonly window: LimitPoolWindow;
+  readonly now: number;
+}) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = window.remainingPercent;
   const displayed = usageLimitDisplayPercent(left, showUsed);
+  const dayStart = leftAtDayStart(dayKey, left, now);
   const accounts = window.members.length;
   const from = poolSources(window);
   const sourceLabels = [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])];
@@ -342,6 +368,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
     <UsageRow
       label={window.label}
       fill={displayed}
+      dayStart={usageLimitDisplayPercent(dayStart, showUsed)}
       tone={limitTone(left)}
       tick={
         window.paceRemainingPercent === null
@@ -368,9 +395,19 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
               {detail}
             </span>
           ))}
+          <UsedTodayLine left={left} dayStart={dayStart} />
         </>
       }
     />
+  );
+}
+
+function UsedTodayLine({ left, dayStart }: { readonly left: number; readonly dayStart: number }) {
+  const gt = useGT();
+  return (
+    <span className="text-muted-foreground">
+      {gt`Used today: ${{ used: dayStart - left }}% · ${{ dayStart }}% left at start of day`}
+    </span>
   );
 }
 
@@ -378,6 +415,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
 export function UsageRow({
   label,
   fill,
+  dayStart = null,
   tone,
   tick = null,
   value,
@@ -390,6 +428,8 @@ export function UsageRow({
   readonly label: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
   readonly fill: number | null;
+  /** Fill at the start of the day; the slice between it and `fill` is today's use and shows lighter. */
+  readonly dayStart?: number | null;
   readonly tone: UsageTone;
   /** A marker on the bar, from 0 to 100. */
   readonly tick?: number | null;
@@ -403,6 +443,7 @@ export function UsageRow({
 }) {
   const gt = useGT();
   const descriptionId = useId();
+  const solid = fill === null ? 0 : dayStart === null ? fill : Math.min(fill, dayStart);
   const rowProps = {
     "aria-label": gt`${{ label }}: ${{ value: ariaValue }}`,
     "aria-describedby": description.length > 0 ? descriptionId : undefined,
@@ -425,7 +466,17 @@ export function UsageRow({
         </span>
         {fill !== null ? (
           <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20 forced-colors:outline">
-            {fill > 0 ? (
+            {dayStart !== null && dayStart !== fill ? (
+              <span
+                aria-hidden
+                className="absolute inset-y-0 rounded-full bg-foreground/35"
+                style={{
+                  left: `${Math.min(dayStart, fill)}%`,
+                  width: `${Math.abs(dayStart - fill)}%`,
+                }}
+              />
+            ) : null}
+            {solid > 0 ? (
               <span
                 className={cn(
                   "absolute inset-y-0 left-0 rounded-full",
@@ -438,7 +489,7 @@ export function UsageRow({
                         ? "bg-muted-foreground"
                         : "bg-foreground/80",
                 )}
-                style={{ width: `max(${fill}%, 6px)` }}
+                style={{ width: `max(${solid}%, 6px)` }}
               />
             ) : null}
             {tick !== null ? (
