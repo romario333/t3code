@@ -27,6 +27,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
+  leftAtDayStart,
   nextPoolReset,
   poolSources,
   resolveThreadDetailsLimits,
@@ -77,13 +78,24 @@ export function ThreadDetailsUsage({
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         {resolved?.kind === "pool"
-          ? resolved.windows.map((window) => <PoolRow key={window.id} window={window} now={now} />)
+          ? resolved.windows.map((window) => (
+              <PoolRow
+                key={window.id}
+                dayKey={`${providerInstanceId}:pool:${window.id}`}
+                window={window}
+                now={now}
+              />
+            ))
           : resolved &&
             (quotas.length === 0 || limitsNotice(resolved.limits) === null) && (
-              <InstanceRows limits={resolved.limits} now={now} />
+              <InstanceRows
+                dayKey={String(providerInstanceId)}
+                limits={resolved.limits}
+                now={now}
+              />
             )}
         {quotas.map(({ key, accountLabel, window }) => (
-          <LimitRow key={key} window={window} now={now} accountLabel={accountLabel} />
+          <LimitRow key={key} dayKey={key} window={window} now={now} accountLabel={accountLabel} />
         ))}
       </div>
     </ThreadDetailsSection>
@@ -91,9 +103,11 @@ export function ThreadDetailsUsage({
 }
 
 function InstanceRows({
+  dayKey,
   limits,
   now,
 }: {
+  readonly dayKey: string;
   readonly limits: ServerProviderUsageLimits;
   readonly now: number;
 }) {
@@ -112,7 +126,9 @@ function InstanceRows({
       />
     );
   }
-  return limits.windows.map((window) => <LimitRow key={window.id} window={window} now={now} />);
+  return limits.windows.map((window) => (
+    <LimitRow key={window.id} dayKey={`${dayKey}:${window.id}`} window={window} now={now} />
+  ));
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
@@ -183,10 +199,12 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
 }
 
 function LimitRow({
+  dayKey,
   window,
   now,
   accountLabel,
 }: {
+  readonly dayKey: string;
   readonly window: ServerProviderUsageWindow;
   readonly now: number;
   readonly accountLabel?: string;
@@ -198,10 +216,12 @@ function LimitRow({
   const pace = paceOf(window, now);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+  const dayStart = leftAtDayStart(dayKey, left, now);
   return (
     <UsageRow
       label={window.label}
       fill={left}
+      dayStart={dayStart}
       tone={limitTone(left)}
       tick={timeLeft}
       value={`${left}%`}
@@ -218,6 +238,7 @@ function LimitRow({
               {m(PACE_LABEL[pace])} · {gt("{timeLeft}% of the window left", { timeLeft })}
             </span>
           ) : null}
+          <UsedTodayLine left={left} dayStart={dayStart} />
           {window.resetsAt && resetsAt > now ? (
             <span className="text-muted-foreground">
               {gt("Resets in {duration} · {time}", {
@@ -232,11 +253,20 @@ function LimitRow({
   );
 }
 
-function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly now: number }) {
+function PoolRow({
+  dayKey,
+  window,
+  now,
+}: {
+  readonly dayKey: string;
+  readonly window: LimitPoolWindow;
+  readonly now: number;
+}) {
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = window.remainingPercent;
+  const dayStart = leftAtDayStart(dayKey, left, now);
   const accounts = window.members.length;
   const from = poolSources(window);
   const sourceLabels = [...from.hubs, ...(from.signedIn ? [gt("Signed-in accounts")] : [])];
@@ -253,6 +283,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
     <UsageRow
       label={window.label}
       fill={left}
+      dayStart={dayStart}
       tone={limitTone(left)}
       value={`${left}%`}
       ariaValue={gt("{left}% left", { left })}
@@ -271,6 +302,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
           {window.pace ? (
             <span className="text-muted-foreground">{m(PACE_LABEL[window.pace])}</span>
           ) : null}
+          <UsedTodayLine left={left} dayStart={dayStart} />
           {next && reset ? (
             <span className="text-muted-foreground">
               {accounts > 1
@@ -292,10 +324,23 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   );
 }
 
+function UsedTodayLine({ left, dayStart }: { readonly left: number; readonly dayStart: number }) {
+  const gt = useGT();
+  return (
+    <span className="text-muted-foreground">
+      {gt("Used today: {used}% · {dayStart}% left at start of day", {
+        used: dayStart - left,
+        dayStart,
+      })}
+    </span>
+  );
+}
+
 /** One label, hairline, and value row; the whole row opens the details tooltip. With `opensUsage` it links to the usage page. */
 function UsageRow({
   label,
   fill,
+  dayStart = null,
   tone,
   tick = null,
   value,
@@ -307,6 +352,8 @@ function UsageRow({
   readonly label: string;
   /** Bar fill from 0 to 100. Null hides the bar. */
   readonly fill: number | null;
+  /** Fill at the start of the day; the part used since then shows lighter. */
+  readonly dayStart?: number | null;
   readonly tone: UsageTone;
   /** A marker on the bar, from 0 to 100. */
   readonly tick?: number | null;
@@ -338,6 +385,13 @@ function UsageRow({
         </span>
         {fill !== null ? (
           <span className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20">
+            {dayStart !== null && dayStart > fill ? (
+              <span
+                aria-hidden
+                className="absolute inset-y-0 left-0 rounded-full bg-foreground/35"
+                style={{ width: `${dayStart}%` }}
+              />
+            ) : null}
             {fill > 0 ? (
               <span
                 className={cn(

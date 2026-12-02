@@ -6,9 +6,10 @@ import {
   type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  leftAtDayStart,
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
@@ -174,5 +175,31 @@ describe("resolveThreadHttpQuotas", () => {
       resolveThreadHttpQuotas(instanceId, [source]).map((quota) => quota.accountLabel),
     ).toEqual(["Work plan"]);
     expect(resolveThreadHttpQuotas(null, [source])).toEqual([]);
+  });
+});
+
+describe("leftAtDayStart", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubStorage() {
+    const items = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => items.set(key, value),
+    });
+  }
+
+  it("keeps the day's first reading until Prague midnight", () => {
+    stubStorage();
+    expect(leftAtDayStart("weekly", 60, Date.parse("2026-12-02T07:00:00Z"))).toBe(60);
+    expect(leftAtDayStart("weekly", 46, Date.parse("2026-12-02T22:59:00Z"))).toBe(60);
+    expect(leftAtDayStart("weekly", 45, Date.parse("2026-12-02T23:00:00Z"))).toBe(45);
+  });
+
+  it("starts over when a reset gives more room", () => {
+    stubStorage();
+    leftAtDayStart("weekly", 20, Date.parse("2026-12-02T07:00:00Z"));
+    expect(leftAtDayStart("weekly", 100, Date.parse("2026-12-02T09:00:00Z"))).toBe(100);
+    expect(leftAtDayStart("weekly", 95, Date.parse("2026-12-02T10:00:00Z"))).toBe(100);
   });
 });
