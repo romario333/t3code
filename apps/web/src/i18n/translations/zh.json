@@ -4263,6 +4263,7 @@
   "f6729ad1815600e9": [["duration"], "后 +", ["percent"], "% · ", ["time"]],
   "cc79e9adf707d227": ["来自 ", ["sources"]],
   "bdcef6cf8a531442": [["label"], "：", ["accounts"], " 个账号共剩余 ", ["left"], "%"],
+  "4c0f89f172c27329": ["Used today: ", ["used"], "% · ", ["dayStart"], "% left at start of day"],
   "fb9a968239b0bfc2": [["label"], "：", ["value"]],
   "3484ce88f43275a5": "复制管理员请求时剪贴板 API 不可用。",
   "2009fe299751c846": "无法将管理员请求复制到剪贴板。",

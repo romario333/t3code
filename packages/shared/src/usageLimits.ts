@@ -617,6 +617,7 @@ export interface LimitPoolWindow {
   >;
   readonly remainingPercent: number;
   readonly usedPercent: number;
+  readonly usedPercentAtDayStart?: number;
   readonly pace: LimitPace | null;
   readonly paceRemainingPercent: number | null;
   readonly resets: ReadonlyArray<{
@@ -884,6 +885,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       compensatedSum(
         members.map((m) => m.window.usedPercent * weightOf.get(m)!).sort((a, b) => a - b),
       ) / totalWeight;
+    const usedAtDayStart =
+      compensatedSum(
+        members
+          .map((m) => (m.window.usedPercentAtDayStart ?? m.window.usedPercent) * weightOf.get(m)!)
+          .sort((a, b) => a - b),
+      ) / totalWeight;
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
     const timed = members.flatMap((m) => {
       const share = elapsedShare(m.window, now);
@@ -923,6 +930,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
         (account) => memberByAccount.get(account.key) ?? { account, window: null },
       ),
       usedPercent: Math.round(clampedUsed),
+      usedPercentAtDayStart: Math.round(Math.max(0, Math.min(100, usedAtDayStart))),
       remainingPercent: Math.round(100 - clampedUsed),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),

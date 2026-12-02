@@ -15,6 +15,7 @@ import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import * as LimitDayStart from "./LimitDayStart.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -178,6 +179,7 @@ const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
+  const dayStart = yield* LimitDayStart.LimitDayStart;
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
@@ -404,7 +406,7 @@ export const make = Effect.gen(function* () {
   yield* refresh.pipe(Effect.forkScoped);
 
   return {
-    current: Ref.get(stateRef),
+    current: Ref.get(stateRef).pipe(Effect.flatMap(dayStart.stampSources)),
     consumeResetCredit,
     refresh,
     get streamChanges() {
@@ -414,6 +416,7 @@ export const make = Effect.gen(function* () {
           const snapshot = yield* Ref.get(stateRef);
           return Stream.concat(Stream.make(snapshot), Stream.fromSubscription(subscription)).pipe(
             Stream.changesWith((previous, next) => samePlainValue(previous, next)),
+            Stream.mapEffect(dayStart.stampSources),
           );
         }),
       );

@@ -18,6 +18,10 @@ export const ServerProviderUsageWindow = Schema.Struct({
   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   providerIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  /** `usedPercent` at the server's first reading of its local day, lower after a reset. */
+  usedPercentAtDayStart: Schema.optional(
+    Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  ),
   resetsAt: Schema.optional(IsoDateTime),
   /** The account keeps working past this limit, at extra cost. */
   overageAllowed: Schema.optional(Schema.Boolean),

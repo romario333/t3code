@@ -459,6 +459,10 @@ function limitReading(
     left = Math.round(100 - used / weeklyMembers.length);
   }
   const displayed = usageLimitDisplayPercent(left, showUsed);
+  // The server records the first reading of its day; a missing one means no use today.
+  const usedAtDayStart = pool ? pool.usedPercentAtDayStart : window.usedPercentAtDayStart;
+  const dayStart =
+    usedAtDayStart === undefined ? left : Math.max(left, Math.round(100 - usedAtDayStart));
   const pace = pool ? pool.pace : paceOf(window, now);
   const timeLeft = pool ? pool.paceRemainingPercent : paceRemainingPercent(window, now);
   const next = pool && nextPoolReset(pool, now);
@@ -467,7 +471,19 @@ function limitReading(
   const ahead =
     pace === "ahead" && left > 0 && untilReset !== null && left < untilReset && untilReset < 100;
   const tone = limitTone(left, ahead);
-  return { window, pool, weeklyMembers, left, displayed, pace, timeLeft, next, ahead, tone };
+  return {
+    window,
+    pool,
+    weeklyMembers,
+    left,
+    dayStart,
+    displayed,
+    pace,
+    timeLeft,
+    next,
+    ahead,
+    tone,
+  };
 }
 
 function limitValueColor(tone: UsageTone) {
@@ -496,7 +512,7 @@ function LimitRow({
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
+  const { window, pool, left, dayStart, displayed, pace, timeLeft, next, ahead, tone } = reading;
   const accounts = pool?.members.length ?? 1;
   const from = member ? poolSources({ members: [member] }) : pool && poolSources(pool);
   const name = member?.account.displayName ?? member?.account.email;
@@ -506,6 +522,9 @@ function LimitRow({
     ? [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])]
     : [];
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  // The fill at the start of the day; the slice between it and `displayed` is today's use.
+  const dayStartFill = usageLimitDisplayPercent(dayStart, showUsed);
+  const solidFill = Math.min(displayed, dayStartFill);
   const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
   const resetAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
   const reset =
@@ -570,8 +589,26 @@ function LimitRow({
                   ? "bg-warning/15"
                   : "bg-foreground/10",
             )}
-            style={{ width: `${displayed}%` }}
+            style={{ width: `${solidFill}%` }}
           />
+          {dayStartFill !== displayed ? (
+            <span
+              className="absolute inset-y-0"
+              style={{
+                insetInlineStart: `${solidFill}%`,
+                width: `${Math.abs(dayStartFill - displayed)}%`,
+                // A whole-pixel tile keeps 45° stripes even; see UsageLimitsPooled.
+                backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${
+                  tone === "error"
+                    ? "var(--color-error)"
+                    : tone === "warning"
+                      ? "var(--color-warning)"
+                      : "color-mix(in oklab, var(--color-foreground) 35%, transparent)"
+                } 1px 2px, transparent 2px 50%)`,
+                backgroundSize: "7px 7px",
+              }}
+            />
+          ) : null}
           {tick !== null ? (
             <span
               className="absolute inset-y-0 w-px border-y-5 border-foreground/50"
@@ -604,6 +641,9 @@ function LimitRow({
           {details.map((detail) => (
             <span key={detail}>{detail}</span>
           ))}
+          <span>
+            {gt`Used today: ${{ used: dayStart - left }}% · ${{ dayStart }}% left at start of day`}
+          </span>
           <span>{gt`Open usage`}</span>
         </div>
       </TooltipPopup>
